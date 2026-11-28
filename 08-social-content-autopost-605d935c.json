@@ -1,0 +1,168 @@
+{
+  "name": "08 - Social Media AI Content & Auto-Post",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "daily-8-am",
+      "name": "Daily 8 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const days = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];\nconst d = new Date();\nconst themes = ['Customer success story','Tip: save 5 hours weekly with automation','Behind the scenes: how our workflow runs','Offer highlight of the week','FAQ: what clients ask before buying','Weekend promo','Industry news takeaway'];\nconst theme = themes[d.getDay()];\nreturn [{ json: { day: days[d.getDay()], theme, openai_body: { model: 'gpt-4o-mini', messages: [\n  { role: 'system', content: 'You write short engaging social media captions for a small business automation agency. Return JSON only: {\"caption\":\"...\",\"hashtags\":[\"...\"],\"image_prompt\":\"...\"}' },\n  { role: 'user', content: 'Write a social media post caption for this theme: ' + theme }\n] } } }];"
+      },
+      "id": "today's-content-brief",
+      "name": "Today's Content Brief",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        470,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.openai_body) }}",
+        "options": {}
+      },
+      "id": "generate-caption-(ai)",
+      "name": "Generate Caption (AI)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const c = $json.choices?.[0]?.message?.content ?? '{}';\nlet p;\ntry { p = JSON.parse(c); } catch (e) { p = { caption: c, hashtags: ['automation'], image_prompt: '' }; }\nconst brief = $('Today\\'s Content Brief').first().json;\nconst tags = (p.hashtags || []).map(h => '#' + h.replace(/^#/, '')).join(' ');\nreturn [{ json: { theme: brief.theme, caption: p.caption, full_post: p.caption + ' ' + tags, image_prompt: p.image_prompt } }];"
+      },
+      "id": "parse-post",
+      "name": "Parse Post",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        930,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v19.0/YOUR_PAGE_ID/feed",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({message:$json.full_post}) }}",
+        "options": {}
+      },
+      "id": "publish-to-facebook-page",
+      "name": "Publish to Facebook Page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1160,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id:\"YOUR_ADMIN_CHAT_ID\",text:\"Posted today (\"+$(\"Parse Post\").item.json.theme+\"): \"+$(\"Parse Post\").item.json.full_post.slice(0,80)+\"...\"}) }}",
+        "options": {}
+      },
+      "id": "notify-owner",
+      "name": "Notify Owner",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1390,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Daily 8 AM": {
+      "main": [
+        [
+          {
+            "node": "Today's Content Brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Today's Content Brief": {
+      "main": [
+        [
+          {
+            "node": "Generate Caption (AI)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Caption (AI)": {
+      "main": [
+        [
+          {
+            "node": "Parse Post",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Post": {
+      "main": [
+        [
+          {
+            "node": "Publish to Facebook Page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Publish to Facebook Page": {
+      "main": [
+        [
+          {
+            "node": "Notify Owner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "staticData": null,
+  "pinData": {}
+}

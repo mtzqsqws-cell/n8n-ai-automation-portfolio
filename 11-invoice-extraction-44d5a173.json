@@ -1,0 +1,273 @@
+{
+  "name": "11 - AI Invoice Data Extraction to Accounting Sheet",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "invoice-extract",
+        "options": {},
+        "responseMode": "responseNode"
+      },
+      "id": "invoice-inbox-webhook",
+      "name": "Invoice Inbox Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const b = $json.body ?? $json;\nconst prompt = 'TASK:invoice_extract\\nExtract vendor, invoice_number, date, currency, items[{desc,qty,price}], total as strict JSON.\\nOCR TEXT:\\n' + b.ocr_text;\nreturn [{ json: { sender: b.sender, filename: b.filename, req: { model: 'gpt-4o-mini', temperature: 0, messages: [\n  { role: 'system', content: 'You extract invoice data. Reply with JSON only.' }, { role: 'user', content: prompt }] } } }];"
+      },
+      "id": "build-ai-prompt",
+      "name": "Build AI Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.req) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_OPENAI_API_KEY"
+            }
+          ]
+        }
+      },
+      "id": "ai-extract-fields",
+      "name": "AI Extract Fields",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const raw = $json.choices[0].message.content;\nlet d; try { d = JSON.parse(raw.replace(/```json|```/g, '').trim()); } catch (e) { throw new Error('AI returned invalid JSON: ' + raw.slice(0, 80)); }\nconst sd = $getWorkflowStaticData('global'); sd.seen = sd.seen || {};\nconst calc = d.items.reduce((s, i) => s + i.qty * i.price, 0);\nconst vat = Math.round(calc * 0.14 * 100) / 100;\nconst mismatch = Math.abs(calc - d.total) > 1;\nconst duplicate = !!sd.seen[d.invoice_number];\nsd.seen[d.invoice_number] = true;\nconst reasons = [];\nif (mismatch) reasons.push('total does not match line items');\nif (duplicate) reasons.push('duplicate invoice number');\nif (d.total > 50000) reasons.push('amount above 50,000 approval limit');\nreturn [{ json: { ...d, calc_total: calc, vat_14: vat, grand_total: calc + vat, needs_review: reasons.length > 0, reasons: reasons.join('; ') } }];"
+      },
+      "id": "validate-totals-+-duplicates",
+      "name": "Validate Totals + Duplicates",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.needs_review }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "needs-review?",
+      "name": "Needs Review?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://slack.com/api/chat.postMessage",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({channel:\"#accounting\",text:\"Invoice \"+$json.invoice_number+\" from \"+$json.vendor+\" needs review: \"+$json.reasons+\" (total \"+$json.total+\" \"+$json.currency+\")\"}) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_SLACK_BOT_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "ask-accountant-to-approve",
+      "name": "Ask Accountant to Approve",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/YOUR_SHEET_ID/values/Invoices!A:J:append?valueInputOption=USER_ENTERED",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({values:[[$(\"Validate Totals + Duplicates\").first().json.invoice_number,$(\"Validate Totals + Duplicates\").first().json.vendor,$(\"Validate Totals + Duplicates\").first().json.date,$(\"Validate Totals + Duplicates\").first().json.total,$(\"Validate Totals + Duplicates\").first().json.vat_14,$(\"Validate Totals + Duplicates\").first().json.needs_review?\"REVIEW\":\"OK\"]]}) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_GOOGLE_OAUTH_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "save-to-accounting-sheet",
+      "name": "Save to Accounting Sheet",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1560,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ok:true,invoice:$(\"Validate Totals + Duplicates\").first().json.invoice_number,total:$(\"Validate Totals + Duplicates\").first().json.total,vat:$(\"Validate Totals + Duplicates\").first().json.vat_14,needs_review:$(\"Validate Totals + Duplicates\").first().json.needs_review}) }}",
+        "options": {}
+      },
+      "id": "reply-with-result",
+      "name": "Reply with Result",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1780,
+        300
+      ],
+      "settings": {
+        "executeOnce": true
+      }
+    }
+  ],
+  "connections": {
+    "Invoice Inbox Webhook": {
+      "main": [
+        [
+          {
+            "node": "Build AI Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build AI Prompt": {
+      "main": [
+        [
+          {
+            "node": "AI Extract Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Extract Fields": {
+      "main": [
+        [
+          {
+            "node": "Validate Totals + Duplicates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Totals + Duplicates": {
+      "main": [
+        [
+          {
+            "node": "Needs Review?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Review?": {
+      "main": [
+        [
+          {
+            "node": "Ask Accountant to Approve",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save to Accounting Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Accountant to Approve": {
+      "main": [
+        [
+          {
+            "node": "Save to Accounting Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save to Accounting Sheet": {
+      "main": [
+        [
+          {
+            "node": "Reply with Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "staticData": null,
+  "pinData": {}
+}

@@ -1,0 +1,138 @@
+{
+  "name": "09 - E-commerce Order Sync & WhatsApp Confirmation",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "every-15-minutes",
+      "name": "Every 15 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://YOUR_STORE.myshopify.com/admin/api/2024-10/orders.json?status=any&limit=50",
+        "options": {}
+      },
+      "id": "fetch-new-orders",
+      "name": "Fetch New Orders",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        470,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nstaticData.processed = staticData.processed || [];\nconst orders = $json.orders ?? [];\nconst out = [];\nfor (const o of orders) {\n  if (!staticData.processed.includes(o.id)) {\n    staticData.processed.push(o.id);\n    const customer = o.customer.first_name + ' ' + o.customer.last_name;\n    const items = o.line_items.map(li => li.title + ' x' + li.quantity).join(', ');\n    out.push({ json: {\n      order_no: o.order_number, customer, phone: o.customer.phone,\n      total: o.total_price + ' ' + o.currency, items,\n      wa_text: 'شكراً ' + o.customer.first_name + '! استلمنا طلبك رقم ' + o.order_number + ' بإجمالي ' + o.total_price + ' جنيه (' + items + '). هنوصلك أول ما يتشحن.'\n    } });\n  }\n}\nreturn out;"
+      },
+      "id": "filter-unprocessed-orders",
+      "name": "Filter Unprocessed Orders",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/YOUR_SHEET_ID/values/A:H/append",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({values:[[$json.order_no,$json.customer,$json.phone,$json.items,$json.total,new Date().toISOString()]]}) }}",
+        "options": {}
+      },
+      "id": "append-order-to-sheet",
+      "name": "Append Order to Sheet",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        930,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({to:$json.phone,text:$json.wa_text}) }}",
+        "options": {}
+      },
+      "id": "whatsapp-confirmation",
+      "name": "WhatsApp Confirmation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1160,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Every 15 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Fetch New Orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch New Orders": {
+      "main": [
+        [
+          {
+            "node": "Filter Unprocessed Orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Unprocessed Orders": {
+      "main": [
+        [
+          {
+            "node": "Append Order to Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Order to Sheet": {
+      "main": [
+        [
+          {
+            "node": "WhatsApp Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "staticData": null,
+  "pinData": {}
+}

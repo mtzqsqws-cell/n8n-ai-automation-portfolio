@@ -1,0 +1,142 @@
+{
+  "name": "07 - Lead Scraper to CRM",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 7,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "daily-7-am",
+      "name": "Daily 7 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://www.yellowpages.com.eg/en/search?q=dentists+cairo",
+        "options": {}
+      },
+      "id": "fetch-listings-page",
+      "name": "Fetch Listings Page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        470,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const item = $json;\nlet html = typeof item === 'string' ? item : (typeof item.data === 'string' ? item.data : JSON.stringify(item));\nconst out = [];\nconst re = /<div class=\"listing\">([\\s\\S]*?)<\\/div>/g;\nlet m;\nwhile ((m = re.exec(html))) {\n  const blk = m[1];\n  const t = (blk.match(/class=\"title\">([^<]+)/) || [])[1] || '';\n  const ph = (blk.match(/class=\"phone\">([^<]+)/) || [])[1] || '';\n  const em = (blk.match(/class=\"email\">([^<]+)/) || [])[1] || '';\n  const sz = (blk.match(/class=\"size\">([^<]+)/) || [])[1] || '';\n  out.push({ json: { business: t.trim(), phone: ph.trim(), email: em.trim(), size: sz.trim(), source: 'yellowpages', scraped_at: new Date().toISOString() } });\n}\nreturn out;"
+      },
+      "id": "extract-businesses",
+      "name": "Extract Businesses",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/YOUR_SHEET_ID/values/A:H/append",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({values:[[$json.business,$json.phone,$json.email,$json.size,$json.source,$json.scraped_at]]}) }}",
+        "options": {}
+      },
+      "id": "append-to-crm",
+      "name": "Append to CRM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        930,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({to:\"you@yourcompany.com\",subject:\"Lead scraper: new businesses added\",body:\"Added \"+$(\"Extract Businesses\").all().length+\" businesses to the CRM sheet. First: \"+$(\"Extract Businesses\").first().json.business}) }}",
+        "options": {}
+      },
+      "id": "email-summary",
+      "name": "Email Summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1160,
+        300
+      ],
+      "settings": {
+        "executeOnce": true
+      }
+    }
+  ],
+  "connections": {
+    "Daily 7 AM": {
+      "main": [
+        [
+          {
+            "node": "Fetch Listings Page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Listings Page": {
+      "main": [
+        [
+          {
+            "node": "Extract Businesses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Businesses": {
+      "main": [
+        [
+          {
+            "node": "Append to CRM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append to CRM": {
+      "main": [
+        [
+          {
+            "node": "Email Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "staticData": null,
+  "pinData": {}
+}

@@ -1,0 +1,168 @@
+{
+  "name": "10 - Daily KPI Digest with AI Summary",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 21,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "daily-9-pm",
+      "name": "Daily 9 PM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/YOUR_SHEET_ID/values/KPI!A:F",
+        "options": {}
+      },
+      "id": "read-kpi-sheet",
+      "name": "Read KPI Sheet",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        470,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const rows = $json.values ?? [];\nconst h = rows[0] ?? [];\nconst r1 = rows[rows.length - 2] || [];\nconst r2 = rows[rows.length - 1] || [];\nconst o1 = {}, o2 = {};\nh.forEach((k, i) => { o1[k] = r1[i]; o2[k] = r2[i]; });\nconst revDelta = Math.round((Number(o2.revenue_egp) - Number(o1.revenue_egp)) / Number(o1.revenue_egp) * 100);\nconst summary_input = 'Leads today: ' + o2.leads + ' (hot: ' + o2.hot_leads + '), orders: ' + o2.orders + ', revenue: ' + o2.revenue_egp + ' EGP (' + (revDelta >= 0 ? '+' : '') + revDelta + '% vs yesterday), open support tickets: ' + o2.tickets_open + '.';\nreturn [{ json: { summary_input, openai_body: { model: 'gpt-4o-mini', messages: [\n  { role: 'system', content: 'You write a 3-line daily business digest for the owner: friendly, direct, and end with the single most important action for tomorrow.' },\n  { role: 'user', content: summary_input }\n] } } }];"
+      },
+      "id": "compute-deltas",
+      "name": "Compute Deltas",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.openai_body) }}",
+        "options": {}
+      },
+      "id": "ai-summary",
+      "name": "AI Summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        930,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({to:\"owner@yourcompany.com\",subject:\"Daily Business Digest\",body:$json.choices[0].message.content}) }}",
+        "options": {}
+      },
+      "id": "email-digest",
+      "name": "Email Digest",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1160,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({to:\"YOUR_PHONE\",text:\"Daily digest: \"+$(\"AI Summary\").item.json.choices[0].message.content}) }}",
+        "options": {}
+      },
+      "id": "whatsapp-owner",
+      "name": "WhatsApp Owner",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1390,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Daily 9 PM": {
+      "main": [
+        [
+          {
+            "node": "Read KPI Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read KPI Sheet": {
+      "main": [
+        [
+          {
+            "node": "Compute Deltas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute Deltas": {
+      "main": [
+        [
+          {
+            "node": "AI Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Summary": {
+      "main": [
+        [
+          {
+            "node": "Email Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Digest": {
+      "main": [
+        [
+          {
+            "node": "WhatsApp Owner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "staticData": null,
+  "pinData": {}
+}
