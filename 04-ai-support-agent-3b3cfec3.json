@@ -1,0 +1,213 @@
+{
+  "name": "04 - AI Support Agent (Telegram)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "support-agent",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "telegram-updates",
+      "name": "Telegram Updates",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nstaticData.chats = staticData.chats || {};\nconst upd = $json.body ?? $json;\nconst msg = upd.message ?? {};\nconst chatId = String(msg.chat?.id ?? 'unknown');\nconst userText = String(msg.text ?? '');\nconst hist = staticData.chats[chatId] = staticData.chats[chatId] || [];\nconst system = 'You are the support agent of a Cairo clinic. Facts: consultation 300 EGP, cleaning 500 EGP, hours 10am-10pm daily except Friday, warranty 1 year on devices. Reply in Egyptian Arabic, short and friendly. Never invent a price or an appointment. If the customer asks for anything outside these facts or asks for a human, end your reply with the word HANDOFF.';\nconst messages = [{ role: 'system', content: system }, ...hist.slice(-6), { role: 'user', content: userText }];\nreturn [{ json: { chat_id: chatId, user_text: userText, openai_body: { model: 'gpt-4o-mini', messages } } }];"
+      },
+      "id": "build-prompt-+-memory",
+      "name": "Build Prompt + Memory",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        470,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.openai_body) }}",
+        "options": {}
+      },
+      "id": "ask-ai-model",
+      "name": "Ask AI Model",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const reply = $json.choices?.[0]?.message?.content ?? '';\nconst handoff = /HANDOFF/i.test(reply);\nconst clean = reply.replace(/HANDOFF/ig, '').trim();\nconst prev = $('Build Prompt + Memory').first().json;\nconst staticData = $getWorkflowStaticData('global');\nstaticData.chats = staticData.chats || {};\nconst h = staticData.chats[prev.chat_id] = staticData.chats[prev.chat_id] || [];\nh.push({ role: 'user', content: prev.user_text }, { role: 'assistant', content: clean });\nstaticData.chats[prev.chat_id] = h.slice(-10);\nreturn [{ json: { chat_id: prev.chat_id, user_text: prev.user_text, reply: clean, handoff: handoff ? 'yes' : 'no' } }];"
+      },
+      "id": "clean-reply-+-save-memory",
+      "name": "Clean Reply + Save Memory",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        930,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.handoff }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "needs-human?",
+      "name": "Needs Human?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1160,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id:\"YOUR_ADMIN_CHAT_ID\",text:\"Handoff needed - chat \"+$json.chat_id+\" asked: \"+$json.user_text}) }}",
+        "options": {}
+      },
+      "id": "alert-support-team",
+      "name": "Alert Support Team",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1390,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id:$(\"Clean Reply + Save Memory\").first().json.chat_id,text:$(\"Clean Reply + Save Memory\").first().json.reply}) }}",
+        "options": {}
+      },
+      "id": "reply-to-customer",
+      "name": "Reply to Customer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1620,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Telegram Updates": {
+      "main": [
+        [
+          {
+            "node": "Build Prompt + Memory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Prompt + Memory": {
+      "main": [
+        [
+          {
+            "node": "Ask AI Model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask AI Model": {
+      "main": [
+        [
+          {
+            "node": "Clean Reply + Save Memory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean Reply + Save Memory": {
+      "main": [
+        [
+          {
+            "node": "Needs Human?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Human?": {
+      "main": [
+        [
+          {
+            "node": "Alert Support Team",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reply to Customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert Support Team": {
+      "main": [
+        [
+          {
+            "node": "Reply to Customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "staticData": null,
+  "pinData": {}
+}

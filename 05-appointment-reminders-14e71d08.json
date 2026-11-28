@@ -1,0 +1,139 @@
+{
+  "name": "05 - Appointment Reminders (WhatsApp)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 9,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "daily-9-am",
+      "name": "Daily 9 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/YOUR_SHEET_ID/values/A:H",
+        "options": {}
+      },
+      "id": "read-appointments-sheet",
+      "name": "Read Appointments Sheet",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        470,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const rows = $json.values ?? [];\nconst header = rows[0] ?? [];\nconst tomorrow = new Date(Date.now() + 86400000);\nconst ymd = tomorrow.toISOString().slice(0, 10);\nconst out = [];\nfor (let i = 1; i < rows.length; i++) {\n  const r = rows[i]; const o = {};\n  header.forEach((h, ix) => o[h] = r[ix]);\n  const st = String(o.status ?? '').toLowerCase();\n  if (o.date === ymd && st !== 'confirmed' && st !== 'cancelled' && !o.reminded) {\n    o.message = 'أهلاً ' + o.name + '، فاكر ميعادك بكرة (' + o.date + ') الساعة ' + o.time + '؟ رد بـ \"تأكيد\" عشان نثبت الميعاد.';\n    o.row = i + 1;\n    out.push({ json: o });\n  }\n}\nreturn out;"
+      },
+      "id": "pick-tomorrow-unconfirmed",
+      "name": "Pick Tomorrow Unconfirmed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({to:$json.phone,text:$json.message}) }}",
+        "options": {}
+      },
+      "id": "send-whatsapp-reminder",
+      "name": "Send WhatsApp Reminder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        930,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/YOUR_SHEET_ID/values/A{{ $(\"Pick Tomorrow Unconfirmed\").item.json.row }}:H{{ $(\"Pick Tomorrow Unconfirmed\").item.json.row }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({values:[[$(\"Pick Tomorrow Unconfirmed\").item.json.name,$(\"Pick Tomorrow Unconfirmed\").item.json.phone,$(\"Pick Tomorrow Unconfirmed\").item.json.service,$(\"Pick Tomorrow Unconfirmed\").item.json.date,$(\"Pick Tomorrow Unconfirmed\").item.json.time,$(\"Pick Tomorrow Unconfirmed\").item.json.status,\"yes\"]]}) }}",
+        "options": {}
+      },
+      "id": "mark-as-reminded",
+      "name": "Mark as Reminded",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1160,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Daily 9 AM": {
+      "main": [
+        [
+          {
+            "node": "Read Appointments Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Appointments Sheet": {
+      "main": [
+        [
+          {
+            "node": "Pick Tomorrow Unconfirmed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Tomorrow Unconfirmed": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send WhatsApp Reminder": {
+      "main": [
+        [
+          {
+            "node": "Mark as Reminded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "staticData": null,
+  "pinData": {}
+}

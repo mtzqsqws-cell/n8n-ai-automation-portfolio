@@ -1,0 +1,192 @@
+{
+  "name": "06 - AI Email Triage & Auto-Reply",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "id": "every-5-minutes",
+      "name": "Every 5 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages?labelIds=UNREAD",
+        "options": {}
+      },
+      "id": "fetch-unread-emails",
+      "name": "Fetch Unread Emails",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        470,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const msgs = $json.messages ?? [];\nreturn msgs.map(m => ({ json: {\n  id: m.id, from: m.from, subject: m.subject, body: m.body,\n  prompt: { model: 'gpt-4o-mini', messages: [\n    { role: 'system', content: 'Classify this email. Return JSON only: {\"category\":\"sales|support|spam|other\",\"priority\":\"high|normal|low\",\"summary\":\"one line\",\"draft_reply\":\"short polite reply in the senders language\"}' },\n    { role: 'user', content: 'From: ' + m.from + '\\nSubject: ' + m.subject + '\\n\\n' + m.body }\n  ] }\n} }));"
+      },
+      "id": "prepare-emails",
+      "name": "Prepare Emails",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.prompt) }}",
+        "options": {}
+      },
+      "id": "classify-with-ai",
+      "name": "Classify with AI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        930,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const c = $json.choices?.[0]?.message?.content ?? '{}';\nlet p;\ntry { p = JSON.parse(c); } catch (e) { p = { category: 'other', priority: 'normal', summary: c, draft_reply: 'Thank you, we will get back to you shortly.' }; }\nconst orig = $('Prepare Emails').first().json;\nreturn [{ json: { id: orig.id, from: orig.from, subject: orig.subject, category: p.category, priority: p.priority, summary: p.summary, draft_reply: p.draft_reply } }];"
+      },
+      "id": "parse-result",
+      "name": "Parse Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1160,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({to:$json.from,subject:\"Re: \"+$json.subject,body:$json.draft_reply}) }}",
+        "options": {}
+      },
+      "id": "send-auto-reply",
+      "name": "Send Auto Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1390,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({to:\"team@yourcompany.com\",subject:\"[\"+$(\"Parse Result\").item.json.priority+\"] \"+$(\"Parse Result\").item.json.category+\": \"+$(\"Parse Result\").item.json.subject,body:\"From: \"+$(\"Parse Result\").item.json.from+\" | Summary: \"+$(\"Parse Result\").item.json.summary+\" | Auto-reply sent.\"}) }}",
+        "options": {}
+      },
+      "id": "notify-team",
+      "name": "Notify Team",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1620,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Every 5 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Fetch Unread Emails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Unread Emails": {
+      "main": [
+        [
+          {
+            "node": "Prepare Emails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Emails": {
+      "main": [
+        [
+          {
+            "node": "Classify with AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify with AI": {
+      "main": [
+        [
+          {
+            "node": "Parse Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Result": {
+      "main": [
+        [
+          {
+            "node": "Send Auto Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Auto Reply": {
+      "main": [
+        [
+          {
+            "node": "Notify Team",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "staticData": null,
+  "pinData": {}
+}
