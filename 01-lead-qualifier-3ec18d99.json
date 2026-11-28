@@ -1,0 +1,185 @@
+{
+  "name": "01 - Lead Qualifier & Instant Routing",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-qualifier",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "website-form",
+      "name": "Website Form",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const lead = $json.body ?? $json;\nconst budget = Number(lead.budget ?? 0);\nconst urgency = String(lead.urgency ?? '').toLowerCase();\nconst service = String(lead.service ?? '').toLowerCase();\nlet score = 0;\nscore += Math.min(50, Math.round(budget / 2000));\nif (urgency.includes('asap') || urgency.includes('urgent')) score += 30;\nelse if (urgency.includes('week') || urgency.includes('month')) score += 20;\nelse score += 5;\nif (service.includes('clinic') || service.includes('agency') || service.includes('office')) score += 20;\nelse score += 10;\nscore = Math.min(100, score);\nconst tier = score >= 70 ? 'hot' : score >= 40 ? 'warm' : 'cold';\nconst next_action = tier === 'hot' ? 'call within 1 hour' : tier === 'warm' ? 'whatsapp follow-up today' : 'add to newsletter';\nreturn [{ json: { name: lead.name, phone: lead.phone, service: lead.service, budget, urgency, score, tier, next_action } }];"
+      },
+      "id": "score-lead-0-100",
+      "name": "Score Lead 0-100",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        470,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.tier }}",
+              "rightValue": "hot",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "hot-lead?",
+      "name": "Hot Lead?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={{ JSON.stringify({to:\"sales@yourcompany.com\",subject:\"HOT LEAD: \"+$json.name+\" (score \"+$json.score+\")\",body:\"Next action: \"+$json.next_action+\" | Phone: \"+$json.phone+\" | Budget: \"+$json.budget}) }}",
+        "options": {}
+      },
+      "id": "alert-sales-team",
+      "name": "Alert Sales Team",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        930,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/YOUR_SHEET_ID/values/A:H/append",
+        "sendBody": true,
+        "contentType": "json",
+        "body": "={{ JSON.stringify({values:[[$(\"Score Lead 0-100\").first().json.name,$(\"Score Lead 0-100\").first().json.phone,$(\"Score Lead 0-100\").first().json.service,$(\"Score Lead 0-100\").first().json.score,$(\"Score Lead 0-100\").first().json.tier,new Date().toISOString()]]}) }}",
+        "options": {}
+      },
+      "id": "save-to-crm",
+      "name": "Save to CRM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1160,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ok:true,tier:$(\"Score Lead 0-100\").first().json.tier,score:$(\"Score Lead 0-100\").first().json.score,next_action:$(\"Score Lead 0-100\").first().json.next_action}) }}",
+        "options": {}
+      },
+      "id": "reply-to-form",
+      "name": "Reply to Form",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1390,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Website Form": {
+      "main": [
+        [
+          {
+            "node": "Score Lead 0-100",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score Lead 0-100": {
+      "main": [
+        [
+          {
+            "node": "Hot Lead?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hot Lead?": {
+      "main": [
+        [
+          {
+            "node": "Alert Sales Team",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save to CRM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert Sales Team": {
+      "main": [
+        [
+          {
+            "node": "Save to CRM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save to CRM": {
+      "main": [
+        [
+          {
+            "node": "Reply to Form",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "staticData": null,
+  "pinData": {}
+}
