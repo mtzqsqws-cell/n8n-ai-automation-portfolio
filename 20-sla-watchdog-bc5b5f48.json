@@ -1,0 +1,206 @@
+{
+  "name": "20 - Support SLA Watchdog & Escalation",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "every-15-minutes",
+      "name": "Every 15 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://YOUR_DOMAIN.freshdesk.com/api/v2/tickets?status=open",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Basic YOUR_FRESHDESK_KEY"
+            }
+          ]
+        }
+      },
+      "id": "fetch-open-tickets",
+      "name": "Fetch Open Tickets",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const limits = { urgent: 60, high: 240, normal: 1440 };\nconst now = Date.now(); const out = [];\nfor (const k of ($json.tickets || [])) {\n  const age = Math.round((now - new Date(k.created_at).getTime()) / 60000);\n  const limit = limits[k.priority] || 1440;\n  if (k.status === 'open' && age > limit) {\n    out.push({ json: { id: k.id, subject: k.subject, customer: k.customer, priority: k.priority, assignee: k.assignee, age_min: age, limit_min: limit, over_by_min: age - limit,\n      text: 'SLA BREACH #' + k.id + ' [' + k.priority + '] ' + k.subject + ' - ' + k.customer + ', open ' + age + ' min (limit ' + limit + ')' } });\n  }\n}\nreturn out;"
+      },
+      "id": "check-sla-limits",
+      "name": "Check SLA Limits",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://slack.com/api/chat.postMessage",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({channel:\"#support-managers\",text:$json.text}) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_SLACK_BOT_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "escalate-to-manager-on-slack",
+      "name": "Escalate to Manager on Slack",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://YOUR_DOMAIN.freshdesk.com/api/v2/tickets/{{ $('Check SLA Limits').item.json.id }}",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({priority:4,tags:[\"sla-breach\"]}) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Basic YOUR_FRESHDESK_KEY"
+            }
+          ]
+        }
+      },
+      "id": "raise-ticket-priority",
+      "name": "Raise Ticket Priority",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/YOUR_SHEET_ID/values/SLA!A:F:append?valueInputOption=USER_ENTERED",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({values:[[$(\"Check SLA Limits\").item.json.id,$(\"Check SLA Limits\").item.json.priority,$(\"Check SLA Limits\").item.json.age_min,$(\"Check SLA Limits\").item.json.over_by_min,new Date().toISOString()]]}) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_GOOGLE_OAUTH_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "log-breach-to-sheet",
+      "name": "Log Breach to Sheet",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Every 15 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Fetch Open Tickets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Open Tickets": {
+      "main": [
+        [
+          {
+            "node": "Check SLA Limits",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check SLA Limits": {
+      "main": [
+        [
+          {
+            "node": "Escalate to Manager on Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Escalate to Manager on Slack": {
+      "main": [
+        [
+          {
+            "node": "Raise Ticket Priority",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Raise Ticket Priority": {
+      "main": [
+        [
+          {
+            "node": "Log Breach to Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "staticData": null,
+  "pinData": {}
+}

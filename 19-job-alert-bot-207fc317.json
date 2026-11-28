@@ -1,0 +1,174 @@
+{
+  "name": "19 - Freelance Job Alert Bot (RSS to Telegram)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "id": "every-30-minutes",
+      "name": "Every 30 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://YOUR-JOB-BOARD.example.com/rss?q=n8n",
+        "options": {}
+      },
+      "id": "read-job-feed-(rss)",
+      "name": "Read Job Feed (RSS)",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const sd = $getWorkflowStaticData('global'); sd.seen = sd.seen || {};\nconst kw = ['n8n', 'automation', 'chatbot', 'whatsapp', 'telegram', 'zapier', 'make.com'];\nconst out = [];\nfor (const it of $input.all()) {\n  const j = it.json; const hay = ((j.title || '') + ' ' + (j.contentSnippet || j.content || '')).toLowerCase();\n  const id = j.guid || j.link; if (sd.seen[id]) continue;\n  const hits = kw.filter(k => hay.includes(k)); if (!hits.length) continue;\n  sd.seen[id] = true;\n  const m = hay.match(/\\$\\s?(\\d{2,5})/);\n  out.push({ json: { title: j.title, link: j.link, budget: m ? Number(m[1]) : null, hits } });\n}\nreturn out;"
+      },
+      "id": "keep-matching-new-jobs",
+      "name": "Keep Matching New Jobs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const jobs = $input.all().map(i => i.json).sort((a, b) => (b.budget || 0) - (a.budget || 0));\nconst text = 'Fresh jobs (' + jobs.length + '):\\n' + jobs.map(j => '- ' + j.title + (j.budget ? ' [$' + j.budget + ']' : '') + '\\n  ' + j.link).join('\\n');\nreturn [{ json: { count: jobs.length, text } }];"
+      },
+      "id": "rank-by-budget-+-format",
+      "name": "Rank by Budget + Format",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/botYOUR_BOT_TOKEN/sendMessage",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({chat_id:\"YOUR_CHAT_ID\",text:$json.text,disable_web_page_preview:true}) }}",
+        "options": {}
+      },
+      "id": "send-to-telegram",
+      "name": "Send to Telegram",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/YOUR_SHEET_ID/values/Jobs!A:C:append?valueInputOption=USER_ENTERED",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({values:$(\"Keep Matching New Jobs\").all().map(i=>[new Date().toISOString(),i.json.title,i.json.budget,i.json.link])}) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_GOOGLE_OAUTH_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "log-jobs-to-sheet",
+      "name": "Log Jobs to Sheet",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Every 30 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Read Job Feed (RSS)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Job Feed (RSS)": {
+      "main": [
+        [
+          {
+            "node": "Keep Matching New Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep Matching New Jobs": {
+      "main": [
+        [
+          {
+            "node": "Rank by Budget + Format",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rank by Budget + Format": {
+      "main": [
+        [
+          {
+            "node": "Send to Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send to Telegram": {
+      "main": [
+        [
+          {
+            "node": "Log Jobs to Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "staticData": null,
+  "pinData": {}
+}

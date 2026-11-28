@@ -1,0 +1,277 @@
+{
+  "name": "17 - Payment Confirmed to Receipt, Access & WhatsApp",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "payment-confirmed",
+        "options": {},
+        "responseMode": "responseNode"
+      },
+      "id": "payment-webhook",
+      "name": "Payment Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "value": "={{ $json.body.order_id }}:{{ $json.body.amount_cents }}",
+        "dataPropertyName": "signature",
+        "secret": "YOUR_WEBHOOK_SECRET",
+        "encoding": "hex"
+      },
+      "id": "compute-hmac-signature",
+      "name": "Compute HMAC Signature",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const b = $('Payment Webhook').first().json.body;\nconst sig = $('Payment Webhook').first().json.headers['x-signature'];\nif (sig !== $json.signature) throw new Error('Invalid payment signature - request rejected');\nconst sd = $getWorkflowStaticData('global'); sd.n = (sd.n || 1000) + 1;\nconst receipt = 'RCPT-' + sd.n;\nconst paid = b.success === true;\nreturn [{ json: { receipt, paid, order_id: b.order_id, amount: b.amount_cents / 100, currency: 'EGP', product: b.product,\n  name: b.customer.name, email: b.customer.email, phone: String(b.customer.phone).replace('+', ''),\n  access_code: paid ? (b.product.slice(0, 3).toUpperCase() + '-' + b.order_id + '-' + Math.random().toString(36).slice(2, 7).toUpperCase()) : null } }];"
+      },
+      "id": "verify-+-create-receipt",
+      "name": "Verify + Create Receipt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.paid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "payment-successful?",
+      "name": "Payment Successful?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({to:$(\"Verify + Create Receipt\").first().json.email,subject:\"Receipt \"+$(\"Verify + Create Receipt\").first().json.receipt,body:\"Thanks \"+$(\"Verify + Create Receipt\").first().json.name+\"! Paid \"+$(\"Verify + Create Receipt\").first().json.amount+\" EGP for \"+$(\"Verify + Create Receipt\").first().json.product+\". Your access code: \"+$(\"Verify + Create Receipt\").first().json.access_code}) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_GOOGLE_OAUTH_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "email-receipt-+-access-code",
+      "name": "Email Receipt + Access Code",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({messaging_product:\"whatsapp\",to:$(\"Verify + Create Receipt\").first().json.phone,type:\"text\",text:{body:\"شكرا يا \"+$(\"Verify + Create Receipt\").first().json.name+\"! تم تأكيد الدفع \"+$(\"Verify + Create Receipt\").first().json.receipt+\" وكود الدخول وصلك على الإيميل.\"} }) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_WHATSAPP_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "whatsapp-thank-you",
+      "name": "WhatsApp Thank You",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/YOUR_SHEET_ID/values/Sales!A:G:append?valueInputOption=USER_ENTERED",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({values:[[$(\"Verify + Create Receipt\").first().json.receipt,$(\"Verify + Create Receipt\").first().json.order_id,$(\"Verify + Create Receipt\").first().json.name,$(\"Verify + Create Receipt\").first().json.amount,$(\"Verify + Create Receipt\").first().json.product,$(\"Verify + Create Receipt\").first().json.paid?\"PAID\":\"FAILED\"]]}) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_GOOGLE_OAUTH_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "record-sale-in-sheet",
+      "name": "Record Sale in Sheet",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1560,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({received:true,receipt:$(\"Verify + Create Receipt\").first().json.receipt}) }}",
+        "options": {}
+      },
+      "id": "reply-to-payment-provider",
+      "name": "Reply to Payment Provider",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1780,
+        300
+      ],
+      "settings": {
+        "executeOnce": true
+      }
+    }
+  ],
+  "connections": {
+    "Payment Webhook": {
+      "main": [
+        [
+          {
+            "node": "Compute HMAC Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute HMAC Signature": {
+      "main": [
+        [
+          {
+            "node": "Verify + Create Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify + Create Receipt": {
+      "main": [
+        [
+          {
+            "node": "Payment Successful?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Payment Successful?": {
+      "main": [
+        [
+          {
+            "node": "Email Receipt + Access Code",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Sale in Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Receipt + Access Code": {
+      "main": [
+        [
+          {
+            "node": "WhatsApp Thank You",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp Thank You": {
+      "main": [
+        [
+          {
+            "node": "Record Sale in Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Sale in Sheet": {
+      "main": [
+        [
+          {
+            "node": "Reply to Payment Provider",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "staticData": null,
+  "pinData": {}
+}

@@ -1,0 +1,210 @@
+{
+  "name": "18 - Low Stock Alert & Auto Purchase Orders",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "id": "daily-8-am",
+      "name": "Daily 8 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/YOUR_SHEET_ID/values/Inventory!A:H",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_GOOGLE_OAUTH_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "read-inventory-sheet",
+      "name": "Read Inventory Sheet",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const rows = $json.values; const h = rows[0]; const items = rows.slice(1).map(r => Object.fromEntries(h.map((k, i) => [k, r[i]])));\nconst low = items.filter(i => Number(i.qty) <= Number(i.reorder_point));\nconst by = {};\nfor (const i of low) { (by[i.supplier_email] = by[i.supplier_email] || { supplier: i.supplier, email: i.supplier_email, lines: [] }).lines.push(i); }\nconst out = Object.values(by).map(s => {\n  const lines = s.lines.map(l => ({ sku: l.sku, product: l.product, order_qty: Number(l.reorder_qty), cost: Number(l.reorder_qty) * Number(l.unit_cost) }));\n  const total = lines.reduce((a, l) => a + l.cost, 0);\n  return { json: { supplier: s.supplier, email: s.email, lines, total, po_number: 'PO-' + new Date().toISOString().slice(0, 10).replace(/-/g, '') + '-' + s.supplier.slice(0, 3).toUpperCase(),\n    text: 'Purchase order for ' + s.supplier + ':\\n' + lines.map(l => l.order_qty + ' x ' + l.product + ' (' + l.sku + ')').join('\\n') + '\\nTotal: ' + total + ' EGP' } };\n});\nreturn out;"
+      },
+      "id": "find-low-stock-+-build-pos",
+      "name": "Find Low Stock + Build POs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({to:$json.email,subject:\"Purchase order \"+$json.po_number,body:$json.text}) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_GOOGLE_OAUTH_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "email-po-to-supplier",
+      "name": "Email PO to Supplier",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/YOUR_SHEET_ID/values/PurchaseOrders!A:E:append?valueInputOption=USER_ENTERED",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({values:[[$(\"Find Low Stock + Build POs\").item.json.po_number,$(\"Find Low Stock + Build POs\").item.json.supplier,$(\"Find Low Stock + Build POs\").item.json.total]]}) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_GOOGLE_OAUTH_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "log-po-to-sheet",
+      "name": "Log PO to Sheet",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://slack.com/api/chat.postMessage",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({channel:\"#purchasing\",text:$(\"Find Low Stock + Build POs\").all().length+\" purchase orders sent: \"+$(\"Find Low Stock + Build POs\").all().map(i=>i.json.supplier+\" (\"+i.json.total+\" EGP)\").join(\", \")}) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_SLACK_BOT_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "tell-purchasing-on-slack",
+      "name": "Tell Purchasing on Slack",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        300
+      ],
+      "settings": {
+        "executeOnce": true
+      }
+    }
+  ],
+  "connections": {
+    "Daily 8 AM": {
+      "main": [
+        [
+          {
+            "node": "Read Inventory Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Inventory Sheet": {
+      "main": [
+        [
+          {
+            "node": "Find Low Stock + Build POs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Low Stock + Build POs": {
+      "main": [
+        [
+          {
+            "node": "Email PO to Supplier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email PO to Supplier": {
+      "main": [
+        [
+          {
+            "node": "Log PO to Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log PO to Sheet": {
+      "main": [
+        [
+          {
+            "node": "Tell Purchasing on Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "staticData": null,
+  "pinData": {}
+}
