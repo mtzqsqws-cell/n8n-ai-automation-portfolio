@@ -1,0 +1,293 @@
+{
+  "id": "wf_5",
+  "name": "Agent 5 - Marketing Optimizer",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "marketing",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "t",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        200
+      ],
+      "webhookId": "wh-marketing"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a",
+              "name": "chatInput",
+              "value": "Optimise this month's ad budget.",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "s",
+      "name": "Incoming Request",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.chatInput }}",
+        "options": {
+          "systemMessage": "[agent:marketing] You are a marketing optimisation agent. List campaigns, compute ROAS for each, move 5,000 EGP from the worst to the best campaign, then draft ad copy.",
+          "maxIterations": 8
+        }
+      },
+      "id": "ag",
+      "name": "AI Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        460,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "id",
+          "value": "scripted-standin"
+        },
+        "options": {}
+      },
+      "id": "lm",
+      "name": "Stand-in Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        340,
+        440
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "cred1",
+          "name": "Stand-in LLM (scripted, not a real model)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "demo-session",
+        "contextWindowLength": 10
+      },
+      "id": "mem",
+      "name": "Conversation Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        520,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "toolDescription": "List campaigns.",
+        "method": "GET",
+        "url": "http://127.0.0.1:9200/camp_list?q={query}",
+        "placeholderDefinitions": {
+          "values": [
+            {
+              "name": "query",
+              "description": "input for camp_list",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "tool0",
+      "name": "camp_list",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [
+        700,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "toolDescription": "ROAS of one campaign by name.",
+        "method": "GET",
+        "url": "http://127.0.0.1:9200/camp_roas?q={query}",
+        "placeholderDefinitions": {
+          "values": [
+            {
+              "name": "query",
+              "description": "input for camp_roas",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "tool1",
+      "name": "camp_roas",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [
+        890,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "toolDescription": "Move 5,000 EGP from worst to best ROAS campaign. Ad platform is a STUB.",
+        "method": "GET",
+        "url": "http://127.0.0.1:9200/reallocate?q={query}",
+        "placeholderDefinitions": {
+          "values": [
+            {
+              "name": "query",
+              "description": "input for reallocate",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "tool2",
+      "name": "reallocate",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [
+        1080,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "toolDescription": "Draft ad copy for the best campaign.",
+        "method": "GET",
+        "url": "http://127.0.0.1:9200/ad_copy?q={query}",
+        "placeholderDefinitions": {
+          "values": [
+            {
+              "name": "query",
+              "description": "input for ad_copy",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "tool3",
+      "name": "ad_copy",
+      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
+      "typeVersion": 1.1,
+      "position": [
+        1270,
+        440
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Incoming Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Incoming Request": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stand-in Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conversation Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "camp_list": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "camp_roas": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "reallocate": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ad_copy": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}
