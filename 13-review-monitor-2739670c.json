@@ -1,0 +1,282 @@
+{
+  "name": "13 - Google Reviews Monitor & AI Reply Drafts",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 2
+            }
+          ]
+        }
+      },
+      "id": "every-2-hours",
+      "name": "Every 2 Hours",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://mybusiness.googleapis.com/v4/accounts/YOUR_ACCOUNT_ID/locations/YOUR_LOCATION_ID/reviews",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_GOOGLE_OAUTH_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "fetch-google-reviews",
+      "name": "Fetch Google Reviews",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const sd = $getWorkflowStaticData('global'); sd.seen = sd.seen || {};\nconst out = [];\nfor (const r of ($json.reviews || [])) {\n  if (sd.seen[r.reviewId]) continue;\n  sd.seen[r.reviewId] = true;\n  const prompt = 'TASK:review_reply\\nWrite a short polite Arabic reply (Egyptian dialect) for this review.\\nRating: ' + r.starRating + '/5\\nReview: ' + r.comment;\n  out.push({ json: { id: r.reviewId, author: r.reviewer.displayName, rating: r.starRating, comment: r.comment, negative: r.starRating <= 2,\n    req: { model: 'gpt-4o-mini', temperature: 0.5, messages: [{ role: 'system', content: 'You reply to customer reviews for a clinic.' }, { role: 'user', content: prompt }] } } });\n}\nreturn out;"
+      },
+      "id": "pick-new-reviews",
+      "name": "Pick New Reviews",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.req) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_OPENAI_API_KEY"
+            }
+          ]
+        }
+      },
+      "id": "ai-draft-reply",
+      "name": "AI Draft Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const src = $('Pick New Reviews').all();\nconst rows = $input.all().map((it, i) => ({ id: src[i].json.id, author: src[i].json.author, rating: src[i].json.rating, comment: src[i].json.comment,\n  negative: src[i].json.negative, draft: it.json.choices[0].message.content }));\nconst neg = rows.filter(r => r.negative);\nreturn [{ json: { total: rows.length, negative_count: neg.length, has_negative: neg.length > 0, rows,\n  alert: neg.map(r => r.author + ' (' + r.rating + '/5): ' + r.comment + ' -> draft: ' + r.draft).join('\\n') } }];"
+      },
+      "id": "combine-drafts",
+      "name": "Combine Drafts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.has_negative }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "any-negative-review?",
+      "name": "Any Negative Review?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1340,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://slack.com/api/chat.postMessage",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({channel:\"#reputation\",text:\"Negative review needs a reply today:\\n\"+$json.alert}) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_SLACK_BOT_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "alert-owner-on-slack",
+      "name": "Alert Owner on Slack",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1560,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/YOUR_SHEET_ID/values/Reviews!A:F:append?valueInputOption=USER_ENTERED",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({values:$(\"Combine Drafts\").first().json.rows.map(r=>[r.id,r.author,r.rating,r.comment,r.draft])}) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_GOOGLE_OAUTH_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "save-drafts-to-sheet",
+      "name": "Save Drafts to Sheet",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1780,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Every 2 Hours": {
+      "main": [
+        [
+          {
+            "node": "Fetch Google Reviews",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Google Reviews": {
+      "main": [
+        [
+          {
+            "node": "Pick New Reviews",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick New Reviews": {
+      "main": [
+        [
+          {
+            "node": "AI Draft Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Draft Reply": {
+      "main": [
+        [
+          {
+            "node": "Combine Drafts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine Drafts": {
+      "main": [
+        [
+          {
+            "node": "Any Negative Review?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any Negative Review?": {
+      "main": [
+        [
+          {
+            "node": "Alert Owner on Slack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save Drafts to Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert Owner on Slack": {
+      "main": [
+        [
+          {
+            "node": "Save Drafts to Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "staticData": null,
+  "pinData": {}
+}

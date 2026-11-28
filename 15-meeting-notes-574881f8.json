@@ -1,0 +1,241 @@
+{
+  "name": "15 - Meeting Transcript to Summary + Tasks",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "meeting-notes",
+        "options": {},
+        "responseMode": "responseNode"
+      },
+      "id": "meeting-transcript-webhook",
+      "name": "Meeting Transcript Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const b = $json.body ?? $json;\nconst p = 'TASK:meeting\\nSummarize this meeting transcript. Reply JSON {summary,decisions[],action_items[{owner,task,due}]}.\\nTranscript:\\n' + b.transcript;\nreturn [{ json: { title: b.title, attendees: b.attendees, req: { model: 'gpt-4o-mini', temperature: 0.2, messages: [{ role: 'system', content: 'You write meeting minutes. JSON only.' }, { role: 'user', content: p }] } } }];"
+      },
+      "id": "build-minutes-prompt",
+      "name": "Build Minutes Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.req) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_OPENAI_API_KEY"
+            }
+          ]
+        }
+      },
+      "id": "ai-writes-minutes",
+      "name": "AI Writes Minutes",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const meta = $('Build Minutes Prompt').first().json;\nconst d = JSON.parse($json.choices[0].message.content);\nreturn [{ json: { title: meta.title, attendees: meta.attendees, summary: d.summary, decisions: d.decisions, action_items: d.action_items,\n  slack_text: '*' + meta.title + '*\\n' + d.summary + '\\nDecisions: ' + d.decisions.join(' | ') + '\\nActions: ' + d.action_items.map(a => a.owner + ' - ' + a.task + ' (by ' + a.due + ')').join('; ') } }];"
+      },
+      "id": "parse-minutes",
+      "name": "Parse Minutes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://slack.com/api/chat.postMessage",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({channel:\"#meetings\",text:$json.slack_text}) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_SLACK_BOT_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "post-summary-to-slack",
+      "name": "Post Summary to Slack",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        300
+      ],
+      "settings": {
+        "executeOnce": true
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return $('Parse Minutes').first().json.action_items.map(a => ({ json: a }));"
+      },
+      "id": "split-action-items",
+      "name": "Split Action Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1340,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.trello.com/1/cards?key=YOUR_KEY&token=YOUR_TOKEN",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({idList:\"YOUR_LIST_ID\",name:$json.task,desc:\"Owner: \"+$json.owner,due:$json.due}) }}",
+        "options": {}
+      },
+      "id": "create-trello-card-per-task",
+      "name": "Create Trello Card per Task",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1560,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ok:true,tasks_created:$input.all().length,summary:$(\"Parse Minutes\").first().json.summary}) }}",
+        "options": {}
+      },
+      "id": "reply-with-summary",
+      "name": "Reply with Summary",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1780,
+        300
+      ],
+      "settings": {
+        "executeOnce": true
+      }
+    }
+  ],
+  "connections": {
+    "Meeting Transcript Webhook": {
+      "main": [
+        [
+          {
+            "node": "Build Minutes Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Minutes Prompt": {
+      "main": [
+        [
+          {
+            "node": "AI Writes Minutes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Writes Minutes": {
+      "main": [
+        [
+          {
+            "node": "Parse Minutes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Minutes": {
+      "main": [
+        [
+          {
+            "node": "Post Summary to Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post Summary to Slack": {
+      "main": [
+        [
+          {
+            "node": "Split Action Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Action Items": {
+      "main": [
+        [
+          {
+            "node": "Create Trello Card per Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Trello Card per Task": {
+      "main": [
+        [
+          {
+            "node": "Reply with Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "staticData": null,
+  "pinData": {}
+}

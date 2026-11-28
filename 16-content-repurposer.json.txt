@@ -1,0 +1,214 @@
+{
+  "name": "16 - Blog to Social Content Repurposer",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "repurpose",
+        "options": {},
+        "responseMode": "responseNode"
+      },
+      "id": "repurpose-webhook",
+      "name": "Repurpose Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://YOUR-SITE.example.com/blog/your-article",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "id": "fetch-article",
+      "name": "Fetch Article",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const html = String($json.data || '');\nconst title = (html.match(/<h1[^>]*>(.*?)<\\/h1>/i) || [,''])[1];\nconst text = html.replace(/<script[\\s\\S]*?<\\/script>/gi, '').replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 4000);\nconst brand = ($('Repurpose Webhook').first().json.body || {}).brand || 'Our brand';\nconst p = 'TASK:repurpose\\nTurn this article into a LinkedIn post, a 3-tweet thread and a Facebook post in Egyptian Arabic. Brand: ' + brand + '. JSON {linkedin,twitter[],facebook}.\\nArticle:\\n' + text;\nreturn [{ json: { title, chars: text.length, req: { model: 'gpt-4o-mini', temperature: 0.7, messages: [{ role: 'system', content: 'You are a social media copywriter. JSON only.' }, { role: 'user', content: p }] } } }];"
+      },
+      "id": "extract-clean-text",
+      "name": "Extract Clean Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.req) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_OPENAI_API_KEY"
+            }
+          ]
+        }
+      },
+      "id": "ai-writes-3-posts",
+      "name": "AI Writes 3 Posts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const d = JSON.parse($json.choices[0].message.content);\nreturn [\n { json: { channel: 'linkedin', text: d.linkedin } },\n { json: { channel: 'twitter', text: d.twitter.join('\\n') } },\n { json: { channel: 'facebook', text: d.facebook } }];"
+      },
+      "id": "split-by-channel",
+      "name": "Split by Channel",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.bufferapp.com/1/updates/create.json",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({profile_ids:[\"YOUR_PROFILE_ID\"],text:$json.text,channel:$json.channel,scheduled_at:new Date(Date.now()+3600000).toISOString()}) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_BUFFER_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "queue-post-in-scheduler",
+      "name": "Queue Post in Scheduler",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ok:true,queued:$input.all().length,channels:$(\"Split by Channel\").all().map(i=>i.json.channel)}) }}",
+        "options": {}
+      },
+      "id": "reply-with-queue-status",
+      "name": "Reply with Queue Status",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1560,
+        300
+      ],
+      "settings": {
+        "executeOnce": true
+      }
+    }
+  ],
+  "connections": {
+    "Repurpose Webhook": {
+      "main": [
+        [
+          {
+            "node": "Fetch Article",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Article": {
+      "main": [
+        [
+          {
+            "node": "Extract Clean Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Clean Text": {
+      "main": [
+        [
+          {
+            "node": "AI Writes 3 Posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Writes 3 Posts": {
+      "main": [
+        [
+          {
+            "node": "Split by Channel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split by Channel": {
+      "main": [
+        [
+          {
+            "node": "Queue Post in Scheduler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queue Post in Scheduler": {
+      "main": [
+        [
+          {
+            "node": "Reply with Queue Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "staticData": null,
+  "pinData": {}
+}

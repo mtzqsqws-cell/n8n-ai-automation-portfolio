@@ -1,0 +1,192 @@
+{
+  "name": "14 - Abandoned Cart Recovery via WhatsApp",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "id": "every-30-minutes",
+      "name": "Every 30 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://YOUR_STORE.myshopify.com/admin/api/2024-10/checkouts.json?limit=50",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Shopify-Access-Token",
+              "value": "YOUR_SHOPIFY_ADMIN_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "fetch-abandoned-checkouts",
+      "name": "Fetch Abandoned Checkouts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const sd = $getWorkflowStaticData('global'); sd.reminded = sd.reminded || {};\nconst now = Date.now(); const out = []; let skipped = 0;\nfor (const c of ($json.checkouts || [])) {\n  const ageMin = Math.round((now - new Date(c.created_at).getTime()) / 60000);\n  const phone = c.customer && c.customer.phone;\n  if (ageMin < 60 || !phone || sd.reminded[c.id]) { skipped++; continue; }\n  sd.reminded[c.id] = true;\n  const items = c.line_items.map(i => i.quantity + 'x ' + i.title).join(', ');\n  const text = 'اهلا ' + c.customer.first_name + '! سبت في الكارت: ' + items + ' (' + c.total_price + ' ' + c.currency + '). كمّل طلبك دلوقتي وخد خصم 10% بالكود COMEBACK10: ' + c.abandoned_checkout_url;\n  out.push({ json: { id: c.id, phone: phone.replace('+', ''), age_min: ageMin, value: Number(c.total_price), currency: c.currency, text, skipped } });\n}\nreturn out;"
+      },
+      "id": "filter-carts-+-write-message",
+      "name": "Filter Carts + Write Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({messaging_product:\"whatsapp\",to:$json.phone,type:\"text\",text:{body:$json.text} }) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_WHATSAPP_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "whatsapp-reminder",
+      "name": "WhatsApp Reminder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/YOUR_SHEET_ID/values/Recovery!A:E:append?valueInputOption=USER_ENTERED",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({values:[[$(\"Filter Carts + Write Message\").item.json.id,$(\"Filter Carts + Write Message\").item.json.phone,$(\"Filter Carts + Write Message\").item.json.value,new Date().toISOString()]]}) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_GOOGLE_OAUTH_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "log-attempt-to-sheet",
+      "name": "Log Attempt to Sheet",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const sent = $('Filter Carts + Write Message').all();\nconst total = sent.reduce((s, i) => s + i.json.value, 0);\nreturn [{ json: { reminders_sent: sent.length, cart_value_at_stake: total, currency: sent[0] ? sent[0].json.currency : 'EGP' } }];"
+      },
+      "id": "summarize-run",
+      "name": "Summarize Run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1340,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Every 30 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Fetch Abandoned Checkouts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Abandoned Checkouts": {
+      "main": [
+        [
+          {
+            "node": "Filter Carts + Write Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Carts + Write Message": {
+      "main": [
+        [
+          {
+            "node": "WhatsApp Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp Reminder": {
+      "main": [
+        [
+          {
+            "node": "Log Attempt to Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Attempt to Sheet": {
+      "main": [
+        [
+          {
+            "node": "Summarize Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "staticData": null,
+  "pinData": {}
+}

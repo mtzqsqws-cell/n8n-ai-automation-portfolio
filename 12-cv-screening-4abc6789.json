@@ -1,0 +1,312 @@
+{
+  "name": "12 - CV Screening & Shortlisting (HR)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "cv-screen",
+        "options": {},
+        "responseMode": "responseNode"
+      },
+      "id": "application-webhook",
+      "name": "Application Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const b = $json.body ?? $json;\nconst need = (b.required_skills || []).map(s => s.toLowerCase());\nconst cv = String(b.cv_text || '').toLowerCase();\nconst hits = need.filter(s => cv.includes(s));\nconst kw_score = need.length ? Math.round(hits.length / need.length * 100) : 0;\nconst prompt = 'TASK:cv_screen\\nJob: ' + b.job + '\\nScore this CV 0-100 and reply JSON {fit_score,summary,strengths,gaps}.\\nCV:\\n' + b.cv_text;\nreturn [{ json: { name: b.name, email: b.email, job: b.job, kw_score, matched: hits, req: { model: 'gpt-4o-mini', temperature: 0.2, messages: [{ role: 'system', content: 'You are a recruiter. JSON only.' }, { role: 'user', content: prompt }] } } }];"
+      },
+      "id": "keyword-match",
+      "name": "Keyword Match",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.req) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_OPENAI_API_KEY"
+            }
+          ]
+        }
+      },
+      "id": "ai-reads-the-cv",
+      "name": "AI Reads the CV",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const prep = $('Keyword Match').first().json;\nlet ai; try { ai = JSON.parse($json.choices[0].message.content); } catch (e) { throw new Error('Bad AI JSON'); }\nconst final = Math.round(prep.kw_score * 0.4 + ai.fit_score * 0.6);\nconst shortlisted = final >= 70;\nconst subject = shortlisted ? 'Interview invitation - ' + prep.job : 'Your application - ' + prep.job;\nconst body = shortlisted ? 'Hi ' + prep.name + ', we liked your profile. Please reply with 2 time slots this week for a 30 minute interview.'\n  : 'Hi ' + prep.name + ', thank you for applying. We are moving forward with other candidates but will keep your CV on file.';\nreturn [{ json: { name: prep.name, email: prep.email, job: prep.job, kw_score: prep.kw_score, ai_score: ai.fit_score, final_score: final, shortlisted, summary: ai.summary, strengths: ai.strengths, gaps: ai.gaps, subject, body } }];"
+      },
+      "id": "score-+-decide",
+      "name": "Score + Decide",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.shortlisted }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "shortlisted?",
+      "name": "Shortlisted?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://slack.com/api/chat.postMessage",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({channel:\"#hiring\",text:\"Shortlisted: \"+$json.name+\" for \"+$json.job+\" (score \"+$json.final_score+\"). \"+$json.summary}) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_SLACK_BOT_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "notify-hiring-manager",
+      "name": "Notify Hiring Manager",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({to:$(\"Score + Decide\").first().json.email,subject:$(\"Score + Decide\").first().json.subject,body:$(\"Score + Decide\").first().json.body}) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_GOOGLE_OAUTH_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "email-candidate",
+      "name": "Email Candidate",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1560,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://sheets.googleapis.com/v4/spreadsheets/YOUR_SHEET_ID/values/Candidates!A:H:append?valueInputOption=USER_ENTERED",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({values:[[$(\"Score + Decide\").first().json.name,$(\"Score + Decide\").first().json.job,$(\"Score + Decide\").first().json.kw_score,$(\"Score + Decide\").first().json.ai_score,$(\"Score + Decide\").first().json.final_score,$(\"Score + Decide\").first().json.shortlisted?\"SHORTLIST\":\"REJECT\"]]}) }}",
+        "options": {},
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_GOOGLE_OAUTH_TOKEN"
+            }
+          ]
+        }
+      },
+      "id": "log-to-ats-sheet",
+      "name": "Log to ATS Sheet",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1780,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ok:true,shortlisted:$(\"Score + Decide\").first().json.shortlisted,score:$(\"Score + Decide\").first().json.final_score}) }}",
+        "options": {}
+      },
+      "id": "reply-to-applicant-form",
+      "name": "Reply to Applicant Form",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2000,
+        300
+      ],
+      "settings": {
+        "executeOnce": true
+      }
+    }
+  ],
+  "connections": {
+    "Application Webhook": {
+      "main": [
+        [
+          {
+            "node": "Keyword Match",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keyword Match": {
+      "main": [
+        [
+          {
+            "node": "AI Reads the CV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Reads the CV": {
+      "main": [
+        [
+          {
+            "node": "Score + Decide",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score + Decide": {
+      "main": [
+        [
+          {
+            "node": "Shortlisted?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shortlisted?": {
+      "main": [
+        [
+          {
+            "node": "Notify Hiring Manager",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Email Candidate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Hiring Manager": {
+      "main": [
+        [
+          {
+            "node": "Email Candidate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Candidate": {
+      "main": [
+        [
+          {
+            "node": "Log to ATS Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log to ATS Sheet": {
+      "main": [
+        [
+          {
+            "node": "Reply to Applicant Form",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "staticData": null,
+  "pinData": {}
+}
