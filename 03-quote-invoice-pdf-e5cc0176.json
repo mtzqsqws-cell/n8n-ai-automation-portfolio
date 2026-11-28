@@ -1,0 +1,106 @@
+{
+  "name": "03 - Quote & Invoice PDF Generator",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "quote-pdf",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "quote-request",
+      "name": "Quote Request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function b64encode(bin){const chars='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';let out='';let i=0;while(i<bin.length){const a=bin.charCodeAt(i++);const b=i<bin.length?bin.charCodeAt(i++):NaN;const c=i<bin.length?bin.charCodeAt(i++):NaN;const t=(a<<16)|((b||0)<<8)|(c||0);out+=chars[(t>>18)&63]+chars[(t>>12)&63]+(isNaN(b)?'=':chars[(t>>6)&63])+(isNaN(c)?'=':chars[t&63]);}return out;}\nconst body = $json.body ?? $json;\nconst items = body.items ?? [{desc:'Website design', qty:1, price:15000}];\nconst discount = Number(body.discount_pct ?? 0);\nconst vat = 0.14;\nlet subtotal = 0;\nconst lines = items.map(it => { const t = it.qty * it.price; subtotal += t; return { ...it, total: t }; });\nconst discAmt = subtotal * discount / 100;\nconst vatAmt = (subtotal - discAmt) * vat;\nconst total = subtotal - discAmt + vatAmt;\nconst quoteNo = 'QT-' + new Date().toISOString().slice(2,10).replaceAll('-','') + '-' + Math.floor(1000 + Math.random()*9000);\nconst esc = s => String(s).replace(/\\\\/g,'\\\\\\\\').replace(/\\(/g,'\\\\(').replace(/\\)/g,'\\\\)');\nlet y = 780;\nconst parts = ['BT /F1 20 Tf 50 ' + y + ' Td (QUOTATION ' + quoteNo + ') Tj ET'];\ny -= 40;\nparts.push('BT /F1 12 Tf 50 ' + y + ' Td (' + esc('Client: ' + (body.client ?? 'Valued client')) + ') Tj ET'); y -= 30;\nparts.push('BT /F1 13 Tf 50 ' + y + ' Td (' + esc('Description        Qty        Price        Total') + ') Tj ET'); y -= 22;\nfor (const l of lines) { parts.push('BT /F1 12 Tf 50 ' + y + ' Td (' + esc(l.desc + '        ' + l.qty + '        ' + l.price.toFixed(2) + '        ' + l.total.toFixed(2)) + ') Tj ET'); y -= 22; }\ny -= 10;\nparts.push('BT /F1 12 Tf 50 ' + y + ' Td (' + esc('Subtotal: ' + subtotal.toFixed(2)) + ') Tj ET'); y -= 20;\nparts.push('BT /F1 12 Tf 50 ' + y + ' Td (' + esc('Discount ' + discount + '%: -' + discAmt.toFixed(2)) + ') Tj ET'); y -= 20;\nparts.push('BT /F1 12 Tf 50 ' + y + ' Td (' + esc('VAT 14%: ' + vatAmt.toFixed(2)) + ') Tj ET'); y -= 20;\nparts.push('BT /F1 14 Tf 50 ' + y + ' Td (' + esc('TOTAL: EGP ' + total.toFixed(2)) + ') Tj ET'); y -= 34;\nparts.push('BT /F1 10 Tf 50 ' + y + ' Td (' + esc('Payment: 50% deposit, 50% on delivery. Vodafone Cash / InstaPay.') + ') Tj ET');\nconst stream = parts.join('\\n');\nconst objs = {};\nobjs[1] = '<< /Type /Catalog /Pages 2 0 R >>';\nobjs[2] = '<< /Type /Pages /Kids [3 0 R] /Count 1 >>';\nobjs[3] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>';\nobjs[4] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';\nobjs[5] = '<< /Length ' + stream.length + ' >>\\nstream\\n' + stream + '\\nendstream';\nlet pdf = '%PDF-1.4\\n';\nconst offsets = [0];\nfor (let i = 1; i <= 5; i++) { offsets[i] = pdf.length; pdf += i + ' 0 obj\\n' + objs[i] + '\\nendobj\\n'; }\nconst xrefPos = pdf.length;\npdf += 'xref\\n0 6\\n0000000000 65535 f \\n';\nfor (let i = 1; i <= 5; i++) { pdf += String(offsets[i]).padStart(10, '0') + ' 00000 n \\n'; }\npdf += 'trailer\\n<< /Size 6 /Root 1 0 R >>\\nstartxref\\n' + xrefPos + '\\n%%EOF';\nconst b64 = b64encode(pdf);\nreturn [{ json: { ok: true, quote_number: quoteNo, total: Number(total.toFixed(2)), pdf_bytes: pdf.length },\n          binary: { file: { data: b64, mimeType: 'application/pdf', fileName: quoteNo + '.pdf' } } }];"
+      },
+      "id": "calculate-&-build-pdf",
+      "name": "Calculate & Build PDF",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        470,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({to:\"client@email.com\",subject:\"Your quotation \"+$json.quote_number,body:\"Attached: quotation \"+$json.quote_number+\" - total EGP \"+$json.total,attachment:$json.quote_number+\".pdf\"}) }}",
+        "options": {}
+      },
+      "id": "email-pdf-to-client",
+      "name": "Email PDF to Client",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ok:true,quote_number:$(\"Calculate & Build PDF\").first().json.quote_number,total:$(\"Calculate & Build PDF\").first().json.total,pdf_bytes:$(\"Calculate & Build PDF\").first().json.pdf_bytes}) }}",
+        "options": {}
+      },
+      "id": "quote-summary",
+      "name": "Quote Summary",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        930,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Quote Request": {
+      "main": [
+        [
+          {
+            "node": "Calculate & Build PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate & Build PDF": {
+      "main": [
+        [
+          {
+            "node": "Email PDF to Client",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email PDF to Client": {
+      "main": [
+        [
+          {
+            "node": "Quote Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "staticData": null,
+  "pinData": {}
+}

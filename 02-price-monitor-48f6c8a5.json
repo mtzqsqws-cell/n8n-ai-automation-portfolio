@@ -1,0 +1,153 @@
+{
+  "name": "02 - Competitor Price Monitor",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 6
+            }
+          ]
+        }
+      },
+      "id": "every-6-hours",
+      "name": "Every 6 Hours",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://books.toscrape.com/catalogue/a-light-in-the-attic_1000/index.html",
+        "options": {}
+      },
+      "id": "fetch-product-page",
+      "name": "Fetch Product Page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        470,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nconst item = $json;\nlet html = '';\nif (typeof item === 'string') html = item;\nelse if (typeof item.data === 'string') html = item.data;\nelse html = JSON.stringify(item);\nconst m = html.match(/class=\"price\"[^>]*>\\s*EGP\\s*([\\d,]+\\.\\d{2})/);\nconst price = m ? Number(m[1].replace(/,/g, '')) : null;\nconst prev = staticData.lastPrice ?? null;\nstaticData.lastPrice = price;\nconst changed = prev !== null && price !== prev;\nreturn [{ json: { product: 'Anker Power Bank 20000mAh', price, previous: prev, changed: changed ? 'yes' : 'no', checked_at: new Date().toISOString() } }];"
+      },
+      "id": "extract-&-compare-price",
+      "name": "Extract & Compare Price",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.changed }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "price-changed?",
+      "name": "Price Changed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        930,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({to:\"team@yourcompany.com\",subject:\"Price change: \"+$json.product,body:\"Was EGP \"+$json.previous+\", now EGP \"+$json.price+\". Checked \"+$json.checked_at}) }}",
+        "options": {}
+      },
+      "id": "send-price-alert",
+      "name": "Send Price Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1160,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Every 6 Hours": {
+      "main": [
+        [
+          {
+            "node": "Fetch Product Page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Product Page": {
+      "main": [
+        [
+          {
+            "node": "Extract & Compare Price",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract & Compare Price": {
+      "main": [
+        [
+          {
+            "node": "Price Changed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Price Changed?": {
+      "main": [
+        [
+          {
+            "node": "Send Price Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {},
+  "staticData": null,
+  "pinData": {}
+}
